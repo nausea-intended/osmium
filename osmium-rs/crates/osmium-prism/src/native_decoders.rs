@@ -22,6 +22,7 @@ use crate::{media_backends::DecoderError, Codec};
 
 /// Lists open-source decoder backends compiled into this binary.
 pub fn compiled_decoder_backends() -> Vec<&'static str> {
+    #[allow(unused_mut)]
     let mut backends = Vec::new();
     #[cfg(feature = "openh264-video")]
     backends.push("openh264");

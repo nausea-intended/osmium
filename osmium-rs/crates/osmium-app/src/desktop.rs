@@ -7,6 +7,7 @@ use crate::media_pump::SharedRgbaFrame;
 
 /// Returns active desktop/audio host features compiled into this binary.
 pub fn compiled_host_features() -> Vec<&'static str> {
+    #[allow(unused_mut)]
     let mut features = Vec::new();
     #[cfg(feature = "desktop-shell")]
     features.push("winit-softbuffer-window");

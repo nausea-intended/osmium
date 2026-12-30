@@ -9,6 +9,7 @@ use crate::js_engine::{JsCompileTier, JsEngineBackend, JsError, JsValue};
 
 /// Returns the active Spark engine backends compiled into this binary.
 pub fn compiled_js_backends() -> Vec<&'static str> {
+    #[allow(unused_mut)]
     let mut list = vec!["spark-bytecode-vm"];
     #[cfg(feature = "v8-jit")]
     list.push("v8-jit");

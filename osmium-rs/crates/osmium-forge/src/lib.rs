@@ -1489,6 +1489,39 @@ fn find_matching_brace(bytes: &[u8], open_pos: usize) -> Option<usize> {
     None
 }
 
+fn eval_media_range_atom(cond: &str, vw: f32, vh: f32) -> bool {
+    let parse_len = |s: &str| -> Option<f32> {
+        let t = s.trim();
+        let num = t.strip_suffix("px").unwrap_or(t).trim();
+        num.parse::<f32>().ok()
+    };
+    let cmp_dim = |lhs: &str, op: &str, rhs: &str| -> Option<bool> {
+        let val = parse_len(rhs)?;
+        let actual = match lhs.trim() {
+            "width" => vw,
+            "height" => vh,
+            _ => return None,
+        };
+        Some(match op {
+            ">=" => actual >= val,
+            "<=" => actual <= val,
+            ">" => actual > val,
+            "<" => actual < val,
+            "=" => (actual - val).abs() < 0.5,
+            _ => return None,
+        })
+    };
+    let c = cond.trim();
+    for op in [">=", "<=", ">", "<", "="] {
+        if let Some((l, r)) = c.split_once(op) {
+            if let Some(res) = cmp_dim(l, op, r) {
+                return res;
+            }
+        }
+    }
+    true
+}
+
 fn media_query_matches(query: &str, viewport_width: u32, prefers_dark: bool) -> bool {
     let q = query.trim().to_ascii_lowercase();
     if q.is_empty() || q == "all" || q == "screen" {
@@ -3131,7 +3164,7 @@ fn compute_box_style(sheet: &StyleSheet, doc: &Document, id: NodeId, viewport: R
     };
     let vw = viewport.width as f32;
     let vh = viewport.height as f32;
-    let prefers_dark = ((opts.bg >> 16) & 0xFF) < 128;
+    let prefers_dark = ((opts.background >> 16) & 0xFF) < 128;
     let mut is_flex = false;
     let mut row_dir = true;
     for (k, v) in sheet.decls_for(doc, id) {

@@ -1568,9 +1568,9 @@ mod tests {
     #[test]
     fn v31_buffer_aware_abr_track_selection_and_vtt_format_work() {
         let vars = vec![
-            StreamVariant { bandwidth_bps: 800_000, width: 640, height: 360, codec: "vp9".into(), uri: "360".into() },
-            StreamVariant { bandwidth_bps: 2_800_000, width: 1280, height: 720, codec: "vp9".into(), uri: "720".into() },
-            StreamVariant { bandwidth_bps: 5_000_000, width: 1920, height: 1080, codec: "vp9".into(), uri: "1080".into() },
+            StreamVariant { bandwidth_bps: 800_000, height: 360, codec: "vp9".into(), uri: "360".into() },
+            StreamVariant { bandwidth_bps: 2_800_000, height: 720, codec: "vp9".into(), uri: "720".into() },
+            StreamVariant { bandwidth_bps: 5_000_000, height: 1080, codec: "vp9".into(), uri: "1080".into() },
         ];
         // Low buffer (< 3s) applies safety margin and avoids 1080p rebuffer.
         assert_eq!(select_abr_with_buffer(&vars, 5_500_000, 2.0, 2160).unwrap().height, 720);
@@ -1816,7 +1816,6 @@ pub fn parse_hls_master_detailed(manifest: &str) -> Vec<HlsStreamDetails> {
         let mut bw = 0u64;
         let mut avg_bw = None;
         let mut fps = None;
-        let mut width = 0u32;
         let mut height = 0u32;
         let mut codec = String::from("h264");
         for part in split_hls_attrs(attrs) {
@@ -1828,8 +1827,7 @@ pub fn parse_hls_master_detailed(manifest: &str) -> Vec<HlsStreamDetails> {
                     "AVERAGE-BANDWIDTH" => avg_bw = val.parse().ok(),
                     "FRAME-RATE" => fps = val.parse().ok(),
                     "RESOLUTION" => {
-                        if let Some((w, h)) = val.split_once('x') {
-                            width = w.parse().unwrap_or(0);
+                        if let Some((_, h)) = val.split_once('x') {
                             height = h.parse().unwrap_or(0);
                         }
                     }
@@ -1842,7 +1840,6 @@ pub fn parse_hls_master_detailed(manifest: &str) -> Vec<HlsStreamDetails> {
             out.push(HlsStreamDetails {
                 variant: StreamVariant {
                     bandwidth_bps: bw,
-                    width,
                     height,
                     codec,
                     uri: (*uri).to_string(),

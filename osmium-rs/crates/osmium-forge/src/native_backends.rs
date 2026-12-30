@@ -13,6 +13,7 @@ use osmium_bridge::Rect;
 
 /// Lists standalone Midoa rendering backends compiled into this binary.
 pub fn compiled_forge_backends() -> Vec<&'static str> {
+    #[allow(unused_mut)]
     let mut backends = Vec::new();
     #[cfg(feature = "taffy-layout")]
     backends.push("taffy");
