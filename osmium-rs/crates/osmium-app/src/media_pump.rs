@@ -86,12 +86,12 @@ impl MediaPump {
         }
     }
 
-    fn pump_webm_bytes_with_hint(
+    fn pump_webm_bytes_with_hint<'v, 'a>(
         &mut self,
         bytes: &[u8],
         hint: StreamHint,
-        video_dec: Option<&mut dyn VideoDecoderBackend>,
-        audio_dec: Option<&mut dyn AudioDecoderBackend>,
+        video_dec: Option<&mut (dyn VideoDecoderBackend + 'v)>,
+        audio_dec: Option<&mut (dyn AudioDecoderBackend + 'a)>,
     ) -> PumpStats {
         let parsed = parse_webm_stream(bytes);
         let mut video_track = self.video_track_number;
@@ -158,13 +158,13 @@ impl MediaPump {
         }
     }
 
-    fn pump_fmp4_bytes_with_hint(
+    fn pump_fmp4_bytes_with_hint<'v, 'a>(
         &mut self,
         sb_idx: usize,
         bytes: &[u8],
         hint: StreamHint,
-        video_dec: Option<&mut dyn VideoDecoderBackend>,
-        audio_dec: Option<&mut dyn AudioDecoderBackend>,
+        video_dec: Option<&mut (dyn VideoDecoderBackend + 'v)>,
+        audio_dec: Option<&mut (dyn AudioDecoderBackend + 'a)>,
     ) -> PumpStats {
         let boxes_seen = parse_bmff_boxes(bytes).len();
         let samples = self.fmp4_demuxers.entry(sb_idx).or_default().push_fragment(bytes);
@@ -229,12 +229,12 @@ impl MediaPump {
 
     /// Drain all queued chunks from a Spark MSE `SourceBuffer` (muxed or YouTube split A/V)
     /// and route WebM clusters or fragmented MP4 (`moov`/`moof`/`mdat`) samples into decoders.
-    pub fn pump_media_source(
+    pub fn pump_media_source<'v, 'a>(
         &mut self,
         media_source: &mut MediaSourceHost,
         sb_idx: usize,
-        mut video_dec: Option<&mut dyn VideoDecoderBackend>,
-        mut audio_dec: Option<&mut dyn AudioDecoderBackend>,
+        mut video_dec: Option<&mut (dyn VideoDecoderBackend + 'v)>,
+        mut audio_dec: Option<&mut (dyn AudioDecoderBackend + 'a)>,
     ) -> PumpStats {
         let Some(sb) = media_source.source_buffers.get_mut(sb_idx) else {
             return PumpStats {

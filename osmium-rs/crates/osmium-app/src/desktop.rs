@@ -3,6 +3,7 @@
 //! - `--features desktop-shell` → Opens a real OS window with softbuffer RGBA->ARGB blitting, F11 fullscreen, and scroll
 //! - `--features audio-out`     → Streams decoded interleaved `f32` PCM samples to speakers
 
+#[cfg(feature = "desktop-shell")]
 use crate::media_pump::SharedRgbaFrame;
 
 /// Returns active desktop/audio host features compiled into this binary.

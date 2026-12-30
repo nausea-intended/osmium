@@ -1706,7 +1706,10 @@ pub fn select_abr_with_buffer<'a>(
         0.88
     };
     let effective_bps = ((estimated_bps as f64) * safety).round().max(0.0) as u64;
-    select_abr_variant(variants, effective_bps, max_height)
+    variants
+        .iter()
+        .filter(|v| v.height <= max_height && v.bandwidth_bps <= effective_bps)
+        .max_by_key(|v| (v.height, v.bandwidth_bps))
         .or_else(|| variants.iter().min_by_key(|v| v.bandwidth_bps))
 }
 

@@ -237,13 +237,13 @@ impl NativeYoutubeRunner {
     }
 
     /// Fetch the next audio + video range chunks and pump decoded samples into `MediaPump`.
-    pub fn pump_step(
+    pub fn pump_step<'v, 'a>(
         &mut self,
         net: &NetClient,
         mse: &mut MediaSourceHost,
         pump: &mut MediaPump,
-        mut video_dec: Option<&mut dyn VideoDecoderBackend>,
-        mut audio_dec: Option<&mut dyn AudioDecoderBackend>,
+        mut video_dec: Option<&mut (dyn VideoDecoderBackend + 'v)>,
+        mut audio_dec: Option<&mut (dyn AudioDecoderBackend + 'a)>,
     ) -> PumpStats {
         let mut combined = PumpStats {
             blocks_seen: 0,
@@ -341,7 +341,11 @@ mod tests {
             let total = (self.video_init.len() + self.video_body.len()) as u64;
             let mut full = self.video_init.clone();
             full.extend_from_slice(&self.video_body);
-            let range = req.header("range").and_then(|r| r.strip_prefix("bytes="));
+            let range = req
+                .headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("range"))
+                .and_then(|(_, v)| v.strip_prefix("bytes="));
             let (s, e) = if let Some(spec) = range {
                 let (a, b) = spec.split_once('-').unwrap();
                 (a.parse::<usize>().unwrap(), b.parse::<usize>().unwrap().min(full.len() - 1))

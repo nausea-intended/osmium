@@ -20,11 +20,14 @@ impl BrowserDelegate for NovaDelegate {
     }
 
     fn on_event(&mut self, event: BrowserEvent) {
-        if let BrowserEvent::TitleChanged { tab, title } = event {
-            println!("[tab {}] title -> {}", tab.0, title);
-        }
-        if let BrowserEvent::NavigationBlocked { tab, report } = event {
-            println!("[tab {}] BLOCKED {}: {:?}", tab.0, report.url, report.reasons);
+        match event {
+            BrowserEvent::TitleChanged { tab, title } => {
+                println!("[tab {}] title -> {}", tab.0, title);
+            }
+            BrowserEvent::NavigationBlocked { tab, report } => {
+                println!("[tab {}] BLOCKED {}: {:?}", tab.0, report.url, report.reasons);
+            }
+            _ => {}
         }
     }
 }

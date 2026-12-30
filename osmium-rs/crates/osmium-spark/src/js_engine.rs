@@ -134,7 +134,10 @@ pub struct BytecodeChunk {
 
 impl BytecodeChunk {
     pub fn add_const(&mut self, value: JsValue) -> usize {
-        if let Some(existing) = self.constants.iter().position(|c| c == &value) {
+        if let Some(existing) = self.constants.iter().position(|c| match (c, &value) {
+            (JsValue::Number(a), JsValue::Number(b)) => a.to_bits() == b.to_bits(),
+            _ => c == &value,
+        }) {
             return existing;
         }
         let idx = self.constants.len();
@@ -286,7 +289,11 @@ impl BytecodeChunk {
         let mut is_target = vec![false; len + 1];
         for op in &self.code {
             match *op {
-                OpCode::Jump(t) | OpCode::JumpIfFalse(t) | OpCode::JumpIfNotNullish(t) => {
+                OpCode::Jump(t)
+                | OpCode::JumpIfFalse(t)
+                | OpCode::JumpIfNotNullish(t)
+                | OpCode::PushFn(t)
+                | OpCode::Call(t, _) => {
                     is_target[t.min(len)] = true;
                 }
                 _ => {}
@@ -328,6 +335,8 @@ impl BytecodeChunk {
                 OpCode::Jump(t) => OpCode::Jump(remap[t.min(len)]),
                 OpCode::JumpIfFalse(t) => OpCode::JumpIfFalse(remap[t.min(len)]),
                 OpCode::JumpIfNotNullish(t) => OpCode::JumpIfNotNullish(remap[t.min(len)]),
+                OpCode::PushFn(t) => OpCode::PushFn(remap[t.min(len)]),
+                OpCode::Call(t, argc) => OpCode::Call(remap[t.min(len)], argc),
                 other => other,
             };
             next_code.push(patched);
@@ -345,7 +354,11 @@ impl BytecodeChunk {
         let mut is_target = vec![false; len + 1];
         for op in &self.code {
             match *op {
-                OpCode::Jump(t) | OpCode::JumpIfFalse(t) | OpCode::JumpIfNotNullish(t) => {
+                OpCode::Jump(t)
+                | OpCode::JumpIfFalse(t)
+                | OpCode::JumpIfNotNullish(t)
+                | OpCode::PushFn(t)
+                | OpCode::Call(t, _) => {
                     is_target[t.min(len)] = true;
                 }
                 _ => {}
@@ -385,6 +398,8 @@ impl BytecodeChunk {
                 OpCode::Jump(t) => OpCode::Jump(remap[t.min(len)]),
                 OpCode::JumpIfFalse(t) => OpCode::JumpIfFalse(remap[t.min(len)]),
                 OpCode::JumpIfNotNullish(t) => OpCode::JumpIfNotNullish(remap[t.min(len)]),
+                OpCode::PushFn(t) => OpCode::PushFn(remap[t.min(len)]),
+                OpCode::Call(t, argc) => OpCode::Call(remap[t.min(len)], argc),
                 other => other,
             };
             next_code.push(patched);
@@ -428,6 +443,9 @@ impl BytecodeChunk {
             let patched = match op {
                 OpCode::Jump(t) => OpCode::Jump(remap[t.min(len)]),
                 OpCode::JumpIfFalse(t) => OpCode::JumpIfFalse(remap[t.min(len)]),
+                OpCode::JumpIfNotNullish(t) => OpCode::JumpIfNotNullish(remap[t.min(len)]),
+                OpCode::PushFn(t) => OpCode::PushFn(remap[t.min(len)]),
+                OpCode::Call(t, argc) => OpCode::Call(remap[t.min(len)], argc),
                 other => other,
             };
             next_code.push(patched);
@@ -1943,6 +1961,23 @@ fn tokenize_js(src: &str) -> Result<Vec<Tok>, JsError> {
             let start = i;
             while i < len && (b[i].is_ascii_digit() || b[i] == b'.') {
                 i += 1;
+            }
+            if i < len && (b[i] == b'e' || b[i] == b'E') {
+                let exp_pos = i;
+                if exp_pos + 1 < len && b[exp_pos + 1].is_ascii_digit() {
+                    i += 1;
+                    while i < len && b[i].is_ascii_digit() {
+                        i += 1;
+                    }
+                } else if exp_pos + 2 < len
+                    && (b[exp_pos + 1] == b'+' || b[exp_pos + 1] == b'-')
+                    && b[exp_pos + 2].is_ascii_digit()
+                {
+                    i += 2;
+                    while i < len && b[i].is_ascii_digit() {
+                        i += 1;
+                    }
+                }
             }
             let num = src[start..i].parse::<f64>().map_err(|_| JsError::Runtime("Invalid number".into()))?;
             toks.push(Tok::Num(num));

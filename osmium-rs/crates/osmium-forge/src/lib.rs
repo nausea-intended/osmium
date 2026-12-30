@@ -744,7 +744,7 @@ pub fn resolve_url(base_url: &str, href: &str) -> String {
         return h.to_string();
     };
     if let Some(no_scheme) = h.strip_prefix("//") {
-        return format!("{}:{}", scheme, no_scheme);
+        return format!("{}://{}", scheme, no_scheme);
     }
     let (authority, base_path_and_query) = match rest.find('/') {
         Some(idx) => (&rest[..idx], &rest[idx..]),
@@ -1581,7 +1581,28 @@ fn media_query_matches(query: &str, viewport_width: u32, prefers_dark: bool) -> 
 }
 
 fn eval_supports_atom(atom: &str) -> bool {
-    let trimmed = atom.trim().trim_start_matches('(').trim_end_matches(')').trim();
+    let mut trimmed = atom.trim();
+    while trimmed.starts_with('(') && trimmed.ends_with(')') {
+        let inner = &trimmed[1..trimmed.len() - 1];
+        let mut depth = 0i32;
+        let mut balanced = true;
+        for ch in inner.chars() {
+            if ch == '(' {
+                depth += 1;
+            } else if ch == ')' {
+                depth -= 1;
+                if depth < 0 {
+                    balanced = false;
+                    break;
+                }
+            }
+        }
+        if balanced && depth == 0 {
+            trimmed = inner.trim();
+        } else {
+            break;
+        }
+    }
     let lower = trimmed.to_ascii_lowercase();
     if let Some(sel_inner) = lower.strip_prefix("selector(").and_then(|s| s.strip_suffix(')')) {
         return !sel_inner.trim().is_empty();
@@ -2395,10 +2416,10 @@ fn parse_angle_deg(raw: &str) -> Option<f32> {
     let t = raw.trim();
     if let Some(v) = t.strip_suffix("turn") {
         Some(v.trim().parse::<f32>().ok()? * 360.0)
-    } else if let Some(v) = t.strip_suffix("rad") {
-        Some(v.trim().parse::<f32>().ok()?.to_degrees())
     } else if let Some(v) = t.strip_suffix("grad") {
         Some(v.trim().parse::<f32>().ok()? * 0.9)
+    } else if let Some(v) = t.strip_suffix("rad") {
+        Some(v.trim().parse::<f32>().ok()?.to_degrees())
     } else {
         t.trim_end_matches("deg").trim().parse::<f32>().ok()
     }
@@ -2591,10 +2612,10 @@ fn parse_color_for_scheme(value: &str, prefers_dark: bool) -> Option<u32> {
             let h_raw = parts[0].trim();
             let h = if let Some(t) = h_raw.strip_suffix("turn") {
                 t.parse::<f32>().ok()? * 360.0
-            } else if let Some(rad) = h_raw.strip_suffix("rad") {
-                rad.parse::<f32>().ok()?.to_degrees()
             } else if let Some(grad) = h_raw.strip_suffix("grad") {
                 grad.parse::<f32>().ok()? * 0.9
+            } else if let Some(rad) = h_raw.strip_suffix("rad") {
+                rad.parse::<f32>().ok()?.to_degrees()
             } else {
                 h_raw.trim_end_matches("deg").parse::<f32>().ok()?
             };

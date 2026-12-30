@@ -367,7 +367,7 @@ impl OsmiumRuntime {
         let stylesheets_applied = css_refs.len();
 
         let mut canvas = Canvas::new(viewport.width.max(1), viewport.height.max(1));
-        let mut layout = render_document_with_styles(
+        let layout = render_document_with_styles(
             &mut canvas,
             &doc,
             &css_refs,
@@ -708,13 +708,13 @@ impl OsmiumRuntime {
 
     /// Advance one interactive frame tick (~16ms/33ms): flush due V8 timers + `requestAnimationFrame`,
     /// fulfill newly queued `fetch()`/`XHR` calls, drain MSE chunks, and decode next media frame.
-    pub fn tick_frame(
+    pub fn tick_frame<'v, 'a>(
         &mut self,
         session: &mut PageSession,
         net: &NetClient,
         pump: &mut MediaPump,
-        video_dec: Option<&mut dyn VideoDecoderBackend>,
-        audio_dec: Option<&mut dyn AudioDecoderBackend>,
+        video_dec: Option<&mut (dyn VideoDecoderBackend + 'v)>,
+        audio_dec: Option<&mut (dyn AudioDecoderBackend + 'a)>,
     ) -> PumpStats {
         #[cfg(feature = "v8-jit")]
         {
@@ -805,12 +805,12 @@ impl OsmiumRuntime {
 
     /// Pump any active MSE `SourceBuffer` media chunks into decoders and composite the
     /// latest decoded video frame directly onto the webpage's `<video>` plane.
-    pub fn pump_media_to_page(
+    pub fn pump_media_to_page<'v, 'a>(
         &mut self,
         session: &mut PageSession,
         pump: &mut MediaPump,
-        mut video_dec: Option<&mut dyn VideoDecoderBackend>,
-        mut audio_dec: Option<&mut dyn AudioDecoderBackend>,
+        mut video_dec: Option<&mut (dyn VideoDecoderBackend + 'v)>,
+        mut audio_dec: Option<&mut (dyn AudioDecoderBackend + 'a)>,
     ) -> PumpStats {
         let mut combined = PumpStats {
             blocks_seen: 0,
@@ -849,7 +849,7 @@ impl OsmiumRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use osmium_bridge::net::{NetTransport, Response};
+    use osmium_bridge::net::{NetTransport, Request, Response};
 
     struct MockWebTransport;
     impl NetTransport for MockWebTransport {
