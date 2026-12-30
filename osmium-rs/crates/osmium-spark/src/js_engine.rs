@@ -2172,7 +2172,6 @@ impl Compiler {
             }
             if last_was_expr {
                 self.chunk.emit(OpCode::Pop);
-                last_was_expr = false;
             }
             last_was_expr = self.compile_stmt(&mut globals, false)?;
         }
@@ -2472,7 +2471,8 @@ impl Compiler {
                 let continues = self.loop_continues.pop().unwrap_or_default();
                 let step_ip = self.chunk.code.len();
                 if step_start < step_end {
-                    let saved_toks = std::mem::replace(&mut self.toks, self.toks[step_start..step_end].to_vec());
+                    let step_toks = self.toks[step_start..step_end].to_vec();
+                    let saved_toks = std::mem::replace(&mut self.toks, step_toks);
                     let saved_pos = self.pos;
                     self.pos = 0;
                     if self.compile_stmt(locals, in_fn)? {

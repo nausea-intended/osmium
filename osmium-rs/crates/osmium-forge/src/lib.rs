@@ -1714,6 +1714,7 @@ impl StyleSheet {
         Self::parse_for_viewport(&combined, viewport_width, prefers_dark)
     }
 
+    #[allow(dead_code)]
     fn parse(css: &str) -> Self {
         Self::parse_for_viewport(css, 1280, true)
     }
