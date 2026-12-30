@@ -414,7 +414,7 @@ impl ThreatGuard {
                 filename: filename.to_string(),
                 verdict: DownloadVerdict::SuspiciousExecutable,
                 quarantined: true,
-                magic_type,
+                magic_type: magic_type.clone(),
                 fnv64_hex,
                 detail: format!(
                     "Quarantined {} payload ({}): native executables require manual verification.",
