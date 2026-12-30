@@ -1,0 +1,45 @@
+[package]
+name = "osmium-embed"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Headless multi-tab embedder SDK and C ABI for building custom browsers on top of the zero-Chromium, zero-DRM Osmium engine."
+
+[lib]
+name = "osmium_embed"
+crate-type = ["rlib", "cdylib", "staticlib"]
+
+[features]
+default = []
+live-net = ["osmium-bridge/live-net"]
+http3 = ["osmium-bridge/http3"]
+openh264-video = ["osmium-prism/openh264-video"]
+dav1d-av1 = ["osmium-prism/dav1d-av1"]
+vp9-video = ["osmium-prism/vp9-video"]
+symphonia-audio = ["osmium-prism/symphonia-audio"]
+opus-audio = ["osmium-prism/opus-audio"]
+taffy-layout = ["osmium-forge/taffy-layout"]
+text-shaping = ["osmium-forge/text-shaping"]
+gpu-wgpu = ["osmium-forge/gpu-wgpu"]
+v8-jit = ["osmium-spark/v8-jit"]
+open-media = ["live-net", "vp9-video", "opus-audio", "openh264-video", "symphonia-audio"]
+full-open = [
+  "live-net",
+  "openh264-video",
+  "dav1d-av1",
+  "vp9-video",
+  "symphonia-audio",
+  "opus-audio",
+  "taffy-layout",
+  "text-shaping",
+  "gpu-wgpu",
+  "v8-jit",
+]
+
+[dependencies]
+osmo = { workspace = true }
+osmium-bridge = { workspace = true }
+osmium-aegis = { workspace = true }
+osmium-forge = { workspace = true }
+osmium-spark = { workspace = true }
+osmium-prism = { workspace = true }

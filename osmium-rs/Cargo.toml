@@ -1,0 +1,34 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/osmo",
+  "crates/osmium-bridge",
+  "crates/osmium-aegis",
+  "crates/osmium-forge",
+  "crates/osmium-spark",
+  "crates/osmium-prism",
+  "crates/osmium-embed",
+  "crates/osmium-app",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+osmo = { path = "crates/osmo" }
+osmium-bridge = { path = "crates/osmium-bridge" }
+osmium-aegis = { path = "crates/osmium-aegis" }
+osmium-forge = { path = "crates/osmium-forge" }
+osmium-spark = { path = "crates/osmium-spark" }
+osmium-prism = { path = "crates/osmium-prism" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
+[profile.dev.package."*"]
+opt-level = 2

@@ -1,0 +1,22 @@
+[package]
+name = "osmium-prism"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Surf adaptive media & YouTube subsystem with StatusUpdate pill output and permission gating."
+
+[features]
+default = []
+openh264-video = ["dep:openh264"]
+dav1d-av1 = ["dep:dav1d"]
+vp9-video = ["dep:rusty_vp9"]
+symphonia-audio = ["dep:symphonia"]
+opus-audio = ["dep:audiopus"]
+
+[dependencies]
+osmium-bridge = { workspace = true }
+openh264 = { version = "0.6", optional = true }
+dav1d = { version = "0.10", optional = true }
+rusty_vp9 = { version = "0.4", optional = true }
+symphonia = { version = "0.5", default-features = false, features = ["aac", "isomp4", "mp3", "ogg", "vorbis", "flac"], optional = true }
+audiopus = { version = "0.2", optional = true }

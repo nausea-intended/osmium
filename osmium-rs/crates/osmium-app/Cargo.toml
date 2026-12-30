@@ -1,0 +1,51 @@
+[package]
+name = "osmium-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Osmium zero-Chromium browser shell powered by Osmo, Bridge, Shark, Midoa, Spark, and Surf."
+
+[[bin]]
+name = "osmium"
+path = "src/main.rs"
+
+[features]
+default = []
+live-net = ["osmium-bridge/live-net"]
+http3 = ["osmium-bridge/http3"]
+openh264-video = ["osmium-prism/openh264-video"]
+dav1d-av1 = ["osmium-prism/dav1d-av1"]
+vp9-video = ["osmium-prism/vp9-video"]
+symphonia-audio = ["osmium-prism/symphonia-audio"]
+opus-audio = ["osmium-prism/opus-audio"]
+taffy-layout = ["osmium-forge/taffy-layout"]
+text-shaping = ["osmium-forge/text-shaping"]
+gpu-wgpu = ["osmium-forge/gpu-wgpu"]
+v8-jit = ["osmium-spark/v8-jit"]
+desktop-shell = ["dep:winit", "dep:softbuffer"]
+audio-out = ["dep:cpal"]
+open-media = ["live-net", "vp9-video", "opus-audio", "openh264-video", "symphonia-audio", "audio-out"]
+full-open = [
+  "live-net",
+  "openh264-video",
+  "dav1d-av1",
+  "vp9-video",
+  "symphonia-audio",
+  "opus-audio",
+  "taffy-layout",
+  "text-shaping",
+  "gpu-wgpu",
+  "v8-jit",
+  "desktop-shell",
+  "audio-out",
+]
+
+[dependencies]
+osmium-bridge = { workspace = true }
+osmium-aegis = { workspace = true }
+osmium-forge = { workspace = true }
+osmium-spark = { workspace = true }
+osmium-prism = { workspace = true }
+winit = { version = "0.30", optional = true }
+softbuffer = { version = "0.4", optional = true }
+cpal = { version = "0.15", optional = true }

@@ -1,0 +1,16 @@
+[package]
+name = "osmium-bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Osmium host bridge, networking, HTTP/2/3 framing, Range requests, sandbox, and framebuffer surface contracts."
+
+[features]
+default = []
+# Real host TLS 1.3 + HTTP/2 + Brotli/Gzip socket stack via rustls/reqwest.
+live-net = ["dep:reqwest"]
+# Opt-in HTTP/3 QUIC support (requires reqwest unstable HTTP/3 build flag).
+http3 = ["live-net", "reqwest/http3"]
+
+[dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "http2", "brotli", "gzip"], optional = true }

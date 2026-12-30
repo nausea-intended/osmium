@@ -1,0 +1,13 @@
+[package]
+name = "osmo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Osmo — Universal Osmium OS Abstraction Layer (no_std + C vtable) enabling Osmium Engine on Linux, Windows, macOS, Redox, UEFI, and scratch OS kernels."
+
+[features]
+# Disable default features (`--no-default-features`) for freestanding bare-metal scratch OS kernels using core + alloc.
+default = ["std"]
+std = []
+
+[dependencies]

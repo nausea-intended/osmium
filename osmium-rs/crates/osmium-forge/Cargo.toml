@@ -1,0 +1,18 @@
+[package]
+name = "osmium-forge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Midoa custom HTML/CSS/layout/rendering engine built on osmium-bridge."
+
+[features]
+default = []
+taffy-layout = ["dep:taffy"]
+text-shaping = ["dep:cosmic-text"]
+gpu-wgpu = ["dep:wgpu"]
+
+[dependencies]
+osmium-bridge = { workspace = true }
+taffy = { version = "0.7", optional = true }
+cosmic-text = { version = "0.12", optional = true }
+wgpu = { version = "24", optional = true }

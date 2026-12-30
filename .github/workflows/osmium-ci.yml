@@ -1,0 +1,187 @@
+name: Osmium Build & Release
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    working-directory: osmium-rs
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-and-package:
+    name: Build & Package (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            label: Windows x64 (.exe)
+            artifact: osmium-windows-x64
+          - os: macos-latest
+            label: macOS (.dmg)
+            artifact: osmium-macos
+          - os: ubuntu-latest
+            label: Linux x86_64 (.deb + .tar.gz)
+            artifact: osmium-linux-x86_64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+
+      - name: Cache Cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: osmium-rs
+
+      - name: Check formatting (Linux, non-blocking)
+        if: matrix.os == 'ubuntu-latest'
+        continue-on-error: true
+        run: cargo fmt --all -- --check
+
+      - name: Run unit & regression tests
+        run: cargo test --workspace
+
+      - name: Build release binary
+        run: cargo build --workspace --release
+
+      - name: Package Windows (.exe & .zip)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/win | Out-Null
+          Copy-Item target/release/osmium.exe dist/Osmium-x64.exe
+          Copy-Item target/release/osmium.exe dist/win/osmium.exe
+          if (Test-Path sdk/osmium_sdk.h) { Copy-Item sdk/osmium_sdk.h dist/win/osmium_sdk.h }
+          if (Test-Path README.md) { Copy-Item README.md dist/win/README.md }
+          Compress-Archive -Path dist/win/* -DestinationPath dist/osmium-windows-x64.zip -Force
+          Remove-Item -Recurse -Force dist/win
+
+      - name: Package macOS (.dmg)
+        if: matrix.os == 'macos-latest'
+        run: |
+          mkdir -p dist/dmg-root/Osmium.app/Contents/MacOS
+          mkdir -p dist/dmg-root/Osmium.app/Contents/Resources
+          cp target/release/osmium dist/dmg-root/Osmium.app/Contents/MacOS/osmium
+          chmod +x dist/dmg-root/Osmium.app/Contents/MacOS/osmium
+          VER="${GITHUB_REF_NAME#v}"
+          if [[ "$GITHUB_REF_TYPE" != "tag" || -z "$VER" ]]; then VER="0.1.0"; fi
+          printf '%s\n' \
+            '<?xml version="1.0" encoding="UTF-8"?>' \
+            '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+            '<plist version="1.0">' \
+            '<dict>' \
+            '  <key>CFBundleName</key>' \
+            '  <string>Osmium</string>' \
+            '  <key>CFBundleDisplayName</key>' \
+            '  <string>Osmium</string>' \
+            '  <key>CFBundleIdentifier</key>' \
+            '  <string>dev.getosmium.browser</string>' \
+            '  <key>CFBundleVersion</key>' \
+            "  <string>${VER}</string>" \
+            '  <key>CFBundleShortVersionString</key>' \
+            "  <string>${VER}</string>" \
+            '  <key>CFBundleExecutable</key>' \
+            '  <string>osmium</string>' \
+            '  <key>CFBundlePackageType</key>' \
+            '  <string>APPL</string>' \
+            '  <key>NSHighResolutionCapable</key>' \
+            '  <true/>' \
+            '</dict>' \
+            '</plist>' > dist/dmg-root/Osmium.app/Contents/Info.plist
+          ln -s /Applications dist/dmg-root/Applications
+          hdiutil create -volname "Osmium" -srcfolder dist/dmg-root -ov -format UDZO dist/Osmium-macOS.dmg
+          rm -rf dist/dmg-root
+
+      - name: Package Linux (.deb & .tar.gz)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          if [[ "$GITHUB_REF_TYPE" != "tag" || -z "$VER" ]]; then VER="0.1.0"; fi
+          DEB_VER="$(echo "$VER" | sed 's/[^0-9A-Za-z.+:~-]/-/g')"
+          mkdir -p dist
+
+          # Portable tarball (works on Arch, Fedora, Debian, Ubuntu, NixOS, etc.)
+          mkdir -p dist/osmium-linux-x86_64
+          cp target/release/osmium dist/osmium-linux-x86_64/osmium
+          chmod +x dist/osmium-linux-x86_64/osmium
+          if [ -f sdk/osmium_sdk.h ]; then cp sdk/osmium_sdk.h dist/osmium-linux-x86_64/; fi
+          if [ -f README.md ]; then cp README.md dist/osmium-linux-x86_64/; fi
+          tar -czf dist/osmium-linux-x86_64.tar.gz -C dist osmium-linux-x86_64
+          rm -rf dist/osmium-linux-x86_64
+
+          # Native Debian/Ubuntu package (.deb)
+          PKG="dist/osmium_${DEB_VER}_amd64"
+          mkdir -p "$PKG/DEBIAN" "$PKG/usr/bin" "$PKG/usr/share/applications" "$PKG/usr/include"
+          cp target/release/osmium "$PKG/usr/bin/osmium"
+          chmod 755 "$PKG/usr/bin/osmium"
+          if [ -f sdk/osmium_sdk.h ]; then cp sdk/osmium_sdk.h "$PKG/usr/include/osmium_sdk.h"; fi
+          printf '%s\n' \
+            'Package: osmium' \
+            "Version: ${DEB_VER}" \
+            'Section: web' \
+            'Priority: optional' \
+            'Architecture: amd64' \
+            'Maintainer: Osmium Contributors <hello@getosmium.pages.dev>' \
+            'Description: Zero-Chromium, zero-DRM Rust browser engine and shell' \
+            ' Osmium is a modular open-source browser engine written in Rust' \
+            ' with built-in Shark Shield privacy filtering and open media support.' > "$PKG/DEBIAN/control"
+          printf '%s\n' \
+            '[Desktop Entry]' \
+            'Name=Osmium' \
+            'Comment=Zero-Chromium, zero-DRM browser engine' \
+            'Exec=/usr/bin/osmium' \
+            'Terminal=false' \
+            'Type=Application' \
+            'Categories=Network;WebBrowser;' > "$PKG/usr/share/applications/osmium.desktop"
+          dpkg-deb --build --root-owner-group "$PKG" "dist/osmium_${DEB_VER}_amd64.deb"
+          rm -rf "$PKG"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: osmium-rs/dist/*
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build-and-package
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256 checksums
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          ls -lh
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-assets/*

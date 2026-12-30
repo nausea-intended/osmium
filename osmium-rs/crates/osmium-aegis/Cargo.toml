@@ -1,0 +1,6 @@
+[package]
+name = "osmium-aegis"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shark privacy shield for Osmium: customizable cookie jar, EasyList-style ad blocker, and zero-on-drop incognito isolation."
