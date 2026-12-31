@@ -282,6 +282,21 @@ pub fn run_desktop_window_interactive(
                             }
                         }
                         Key::Named(NamedKey::Home) => self.apply_scroll_delta(-(self.scroll_y as i32)),
+                        Key::Named(NamedKey::F5) => {
+                            if let Some(cb) = self.callbacks.on_key.as_mut() {
+                                cb("F5");
+                            }
+                        }
+                        Key::Named(NamedKey::BrowserBack) => {
+                            if let Some(cb) = self.callbacks.on_key.as_mut() {
+                                cb("BrowserBack");
+                            }
+                        }
+                        Key::Named(NamedKey::BrowserForward) => {
+                            if let Some(cb) = self.callbacks.on_key.as_mut() {
+                                cb("BrowserForward");
+                            }
+                        }
                         Key::Named(NamedKey::Enter) => {
                             if let Some(cb) = self.callbacks.on_key.as_mut() {
                                 cb("Enter");

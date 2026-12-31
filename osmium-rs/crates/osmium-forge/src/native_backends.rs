@@ -63,7 +63,7 @@ impl TaffyBoxSolver {
         let root_style = Style {
             display: Display::Flex,
             flex_direction: FlexDirection::Row,
-            gap: Size { width: length(gap), height: length(0.0) },
+            gap: Size { width: length(gap), height: length(0.0_f32) },
             size: Size { width: length(viewport.width as f32), height: length(viewport.height as f32) },
             ..Default::default()
         };
@@ -120,7 +120,7 @@ impl TextShaper for CosmicTextShaper {
         } else {
             Attrs::new().family(Family::Name(font_family))
         };
-        borrowed.set_text(text, &attrs, Shaping::Advanced, None);
+        borrowed.set_text(text, attrs, Shaping::Advanced);
         borrowed.shape_until_scroll(true);
         let mut glyphs = Vec::new();
         for run in borrowed.layout_runs() {

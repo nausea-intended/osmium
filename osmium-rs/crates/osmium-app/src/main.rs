@@ -396,8 +396,12 @@ fn run_live_browser_page(url: &str, open_window: bool) -> Result<(), String> {
                 })),
                 on_click: Some(Box::new(move |x, y, _btn| {
                     if let Ok(mut st) = s_click.lock() {
-                        let LiveHostState { ref mut rt, ref mut session, ref net, ref pump, .. } = *st;
-                        let _ = rt.dispatch_click(session, net, x, y, &RenderOptions::dark());
+                        let LiveHostState { ref mut rt, ref mut session, ref net, ref pump, ref mut yt_runner, .. } = *st;
+                        if let Ok(true) = rt.dispatch_click(session, net, x, y, &RenderOptions::dark()) {
+                            if session.playback_plan.is_none() {
+                                *yt_runner = None;
+                            }
+                        }
                         let rgba_out = session.canvas_to_rgba();
                         if let Ok(mut guard) = pump.frame_sink.lock() {
                             *guard = Some((session.canvas.width, session.canvas.height, rgba_out));
@@ -406,7 +410,66 @@ fn run_live_browser_page(url: &str, open_window: bool) -> Result<(), String> {
                 })),
                 on_key: Some(Box::new(move |key| {
                     if let Ok(mut st) = s_key.lock() {
-                        if let Some(ref mut runner) = st.yt_runner {
+                        match key {
+                            "F5" => {
+                                let LiveHostState { ref mut rt, ref mut session, ref net, ref pump, ref mut yt_runner, .. } = *st;
+                                if let Ok(reloaded) = rt.reload(net, session, &RenderOptions::dark()) {
+                                    *session = reloaded;
+                                    if session.playback_plan.is_none() {
+                                        *yt_runner = None;
+                                    }
+                                    if let (Some(target_rect), Some((fw, fh, rgba))) =
+                                        (session.media_planes.first().copied(), pump.last_rgba_frame.as_ref())
+                                    {
+                                        session.canvas.blit_rgba_rect(target_rect, rgba, *fw, *fh);
+                                    }
+                                    let rgba_out = session.canvas_to_rgba();
+                                    if let Ok(mut guard) = pump.frame_sink.lock() {
+                                        *guard = Some((session.canvas.width, session.canvas.height, rgba_out));
+                                    }
+                                }
+                                return;
+                            }
+                            "BrowserBack" => {
+                                let LiveHostState { ref mut rt, ref mut session, ref net, ref pump, ref mut yt_runner, .. } = *st;
+                                let vp = Rect {
+                                    x: 0,
+                                    y: 0,
+                                    width: session.canvas.width,
+                                    height: session.canvas.height,
+                                };
+                                if let Ok(Some(prev)) = rt.go_back(net, vp) {
+                                    *session = prev;
+                                    *yt_runner = None;
+                                    let rgba_out = session.canvas_to_rgba();
+                                    if let Ok(mut guard) = pump.frame_sink.lock() {
+                                        *guard = Some((session.canvas.width, session.canvas.height, rgba_out));
+                                    }
+                                }
+                                return;
+                            }
+                            "BrowserForward" => {
+                                let LiveHostState { ref mut rt, ref mut session, ref net, ref pump, ref mut yt_runner, .. } = *st;
+                                let vp = Rect {
+                                    x: 0,
+                                    y: 0,
+                                    width: session.canvas.width,
+                                    height: session.canvas.height,
+                                };
+                                if let Ok(Some(next)) = rt.go_forward(net, vp) {
+                                    *session = next;
+                                    *yt_runner = None;
+                                    let rgba_out = session.canvas_to_rgba();
+                                    if let Ok(mut guard) = pump.frame_sink.lock() {
+                                        *guard = Some((session.canvas.width, session.canvas.height, rgba_out));
+                                    }
+                                }
+                                return;
+                            }
+                            _ => {}
+                        }
+                        let LiveHostState { ref mut yt_runner, ref pump, .. } = *st;
+                        if let Some(ref mut runner) = yt_runner {
                             match key {
                                 "Space" | "k" | "K" => {
                                     runner.toggle_pause();
@@ -417,12 +480,12 @@ fn run_live_browser_page(url: &str, open_window: bool) -> Result<(), String> {
                                     return;
                                 }
                                 "ArrowLeft" | "j" | "J" => {
-                                    let cur = st.pump.last_audio_pts_ms.max(0) as u64;
+                                    let cur = pump.last_audio_pts_ms.max(0) as u64;
                                     runner.seek_to_ms(cur.saturating_sub(5_000));
                                     return;
                                 }
                                 "ArrowRight" | "l" | "L" => {
-                                    let cur = st.pump.last_audio_pts_ms.max(0) as u64;
+                                    let cur = pump.last_audio_pts_ms.max(0) as u64;
                                     runner.seek_to_ms(cur.saturating_add(5_000));
                                     return;
                                 }
@@ -542,7 +605,9 @@ fn main() {
         return;
     }
 
-    let open_window = std::env::args().any(|a| a == "--window");
+    let headless = std::env::args().any(|a| a == "--headless");
+    let open_window = std::env::args().any(|a| a == "--window")
+        || (cfg!(feature = "desktop-shell") && !headless);
     if let Some(target_url) = parse_open_url_arg() {
         #[cfg(feature = "live-net")]
         {
@@ -810,6 +875,10 @@ fn main() {
     let pcm_q = std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
     let mut pump = media_pump::MediaPump::new(1, 2, pcm_q);
     let _ = rt.pump_media_to_page(&mut session, &mut pump, None, None);
+    let initial_rgba = session.canvas_to_rgba();
+    if let Ok(mut sink) = pump.frame_sink.lock() {
+        *sink = Some((session.canvas.width, session.canvas.height, initial_rgba));
+    }
 
     // Media primitives exercise (pure open-web WebM + BT.709 YUV blit)
     let it_req = build_player_request("yt76", "2.20261201.00.00");

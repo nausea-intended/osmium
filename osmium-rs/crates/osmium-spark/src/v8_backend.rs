@@ -83,10 +83,9 @@ impl V8EngineBackend {
         });
         let mut isolate = v8::Isolate::new(Default::default());
         let context = {
-            let pinned = std::pin::pin!(v8::HandleScope::new(&mut isolate));
-            let scope = &mut pinned.init();
-            let ctx = v8::Context::new(scope, Default::default());
-            v8::Global::new(scope, ctx)
+            let mut scope = v8::HandleScope::new(&mut isolate);
+            let ctx = v8::Context::new(&mut scope, Default::default());
+            v8::Global::new(&mut scope, ctx)
         };
         Self { context, isolate }
     }
@@ -368,31 +367,29 @@ impl JsEngineBackend for V8EngineBackend {
     }
 
     fn eval_script(&mut self, source: &str) -> Result<JsValue, JsError> {
-        let pinned = std::pin::pin!(v8::HandleScope::new(&mut self.isolate));
-        let scope = &mut pinned.init();
-        let ctx = v8::Local::new(scope, &self.context);
-        let scope = &mut v8::ContextScope::new(scope, ctx);
-        let tc = std::pin::pin!(v8::TryCatch::new(scope));
-        let tc = &mut tc.init();
-        let code = v8::String::new(tc, source)
+        let mut scope = v8::HandleScope::new(&mut self.isolate);
+        let ctx = v8::Local::new(&mut scope, &self.context);
+        let mut scope = v8::ContextScope::new(&mut scope, ctx);
+        let mut tc = v8::TryCatch::new(&mut scope);
+        let code = v8::String::new(&mut tc, source)
             .ok_or_else(|| JsError::Runtime("failed to allocate V8 string".into()))?;
-        let Some(script) = v8::Script::compile(tc, code, None) else {
+        let Some(script) = v8::Script::compile(&mut tc, code, None) else {
             let msg = tc
                 .exception()
-                .and_then(|e| e.to_string(tc))
-                .map(|s| s.to_rust_string_lossy(tc))
+                .and_then(|e| e.to_string(&mut tc))
+                .map(|s| s.to_rust_string_lossy(&mut tc))
                 .unwrap_or_else(|| "syntax error compiling script".into());
             return Err(JsError::Runtime(msg));
         };
-        let Some(result) = script.run(tc) else {
+        let Some(result) = script.run(&mut tc) else {
             let msg = tc
                 .exception()
-                .and_then(|e| e.to_string(tc))
-                .map(|s| s.to_rust_string_lossy(tc))
+                .and_then(|e| e.to_string(&mut tc))
+                .map(|s| s.to_rust_string_lossy(&mut tc))
                 .unwrap_or_else(|| "uncaught exception in script".into());
             return Err(JsError::Runtime(msg));
         };
-        Ok(Self::local_to_js_value(tc, result))
+        Ok(Self::local_to_js_value(&mut tc, result))
     }
 
     fn eval_module(&mut self, _specifier: &str, source: &str) -> Result<(), JsError> {

@@ -14,10 +14,8 @@ use osmium_bridge::net::{HttpCache, NetClient};
 use osmium_bridge::{Canvas, Manifest, Rect};
 use osmium_forge::{
     extract_scripts, extract_stylesheets, hit_test_link, parse_html, render_document_with_styles,
-    resolve_url, Document, PageLayout, RenderOptions,
+    resolve_url, Document, PageLayout, RenderOptions, ScriptTag,
 };
-#[cfg(feature = "v8-jit")]
-use osmium_forge::ScriptTag;
 use osmium_prism::media_backends::{AudioDecoderBackend, ClearKeySession, VideoDecoderBackend};
 use osmium_prism::yt_stream::{
     extract_player_response_json, parse_player_response, OpenPlaybackPlan, YtPlayerResponse,
@@ -28,6 +26,8 @@ use osmium_spark::js_engine::{JsEngineBackend, JsValue};
 #[cfg(feature = "v8-jit")]
 use osmium_spark::v8_backend::escape_js_string;
 use osmium_spark::web_apis::WebApiHost;
+#[cfg(not(feature = "v8-jit"))]
+use osmium_spark::SparkRuntime;
 
 use crate::media_pump::{MediaPump, PumpStats};
 
@@ -83,6 +83,43 @@ impl PageSession {
     pub fn link_at(&self, x: i32, y: i32) -> Option<&str> {
         hit_test_link(&self.layout, x, y)
     }
+
+    /// Count non-overlapping case-insensitive matches of `query` in visible DOM text nodes.
+    pub fn find_text(&self, query: &str) -> usize {
+        let needle = query.trim().to_ascii_lowercase();
+        if needle.is_empty() {
+            return 0;
+        }
+        let mut count = 0usize;
+        for (idx, node) in self.document.nodes.iter().enumerate() {
+            if !node.is_text() {
+                continue;
+            }
+            let in_hidden = self.document.ancestors(idx).into_iter().any(|pid| {
+                self.document
+                    .nodes
+                    .get(pid)
+                    .map(|p| {
+                        p.tag.eq_ignore_ascii_case("script")
+                            || p.tag.eq_ignore_ascii_case("style")
+                            || p.tag.eq_ignore_ascii_case("noscript")
+                    })
+                    .unwrap_or(false)
+            });
+            if in_hidden {
+                continue;
+            }
+            if let Some(txt) = &node.text {
+                let hay = txt.to_ascii_lowercase();
+                let mut pos = 0usize;
+                while let Some(found) = hay[pos..].find(&needle) {
+                    count += 1;
+                    pos += found + needle.len();
+                }
+            }
+        }
+        count
+    }
 }
 
 /// Snapshot summary compatible with compact telemetry checks.
@@ -104,6 +141,8 @@ pub struct OsmiumRuntime {
     pub cache: HttpCache,
     pub web_api: WebApiHost,
     pub prism: PrismPlayer,
+    pub history: Vec<String>,
+    pub history_cursor: Option<usize>,
     #[cfg(feature = "v8-jit")]
     pub v8: Option<osmium_spark::v8_backend::V8EngineBackend>,
 }
@@ -118,9 +157,23 @@ impl OsmiumRuntime {
             cache: HttpCache::new(4 * 1024 * 1024),
             web_api: WebApiHost::new("about:blank", "Osmium"),
             prism: PrismPlayer::default(),
+            history: Vec::new(),
+            history_cursor: None,
             #[cfg(feature = "v8-jit")]
             v8: None,
         }
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        matches!(self.history_cursor, Some(idx) if idx > 0)
+    }
+
+    pub fn can_go_forward(&self) -> bool {
+        matches!(self.history_cursor, Some(idx) if idx + 1 < self.history.len())
+    }
+
+    pub fn current_history_url(&self) -> Option<&str> {
+        self.history_cursor.and_then(|idx| self.history.get(idx).map(|s| s.as_str()))
     }
 
     pub fn load_url_with_client(&mut self, net: &NetClient, raw_url: &str) -> Result<PageLoadSummary, String> {
@@ -232,8 +285,7 @@ impl OsmiumRuntime {
         )
     }
 
-    /// Store HTTP `Set-Cookie` response headers into `self.jar` honoring `GlobalCookieMode` & Incognito.
-    pub fn store_response_cookies(&mut self, headers: &[(String, String)], origin_url: &str) -> usize {
+    fn store_response_cookies_in_jar(jar: &mut CookieJar, headers: &[(String, String)], origin_url: &str) -> usize {
         let host = Self::host_from_url(origin_url);
         if host.is_empty() {
             return 0;
@@ -243,13 +295,18 @@ impl OsmiumRuntime {
             if name.eq_ignore_ascii_case("set-cookie") {
                 if let Some(cookie) = Cookie::parse_set_cookie(val, &host) {
                     let third_party = !cookie.matches_domain(&host);
-                    if self.jar.store(cookie, third_party) {
+                    if jar.store(cookie, third_party) {
                         stored += 1;
                     }
                 }
             }
         }
         stored
+    }
+
+    /// Store HTTP `Set-Cookie` response headers into `self.jar` honoring `GlobalCookieMode` & Incognito.
+    pub fn store_response_cookies(&mut self, headers: &[(String, String)], origin_url: &str) -> usize {
+        Self::store_response_cookies_in_jar(&mut self.jar, headers, origin_url)
     }
 
     /// Navigate to a real heavy webpage URL like a standard browser:
@@ -264,6 +321,64 @@ impl OsmiumRuntime {
         net: &NetClient,
         raw_url: &str,
         viewport: Rect,
+    ) -> Result<PageSession, String> {
+        self.open_page_internal(net, raw_url, viewport, true)
+    }
+
+    /// Navigate backward in the tab history stack, returning `Ok(None)` if already at the start.
+    pub fn go_back(&mut self, net: &NetClient, viewport: Rect) -> Result<Option<PageSession>, String> {
+        let Some(cur) = self.history_cursor else {
+            return Ok(None);
+        };
+        if cur == 0 {
+            return Ok(None);
+        }
+        let target_idx = cur - 1;
+        let target_url = self.history[target_idx].clone();
+        let session = self.open_page_internal(net, &target_url, viewport, false)?;
+        self.history_cursor = Some(target_idx);
+        Ok(Some(session))
+    }
+
+    /// Navigate forward in the tab history stack, returning `Ok(None)` if at the latest entry.
+    pub fn go_forward(&mut self, net: &NetClient, viewport: Rect) -> Result<Option<PageSession>, String> {
+        let Some(cur) = self.history_cursor else {
+            return Ok(None);
+        };
+        let target_idx = cur + 1;
+        if target_idx >= self.history.len() {
+            return Ok(None);
+        }
+        let target_url = self.history[target_idx].clone();
+        let session = self.open_page_internal(net, &target_url, viewport, false)?;
+        self.history_cursor = Some(target_idx);
+        Ok(Some(session))
+    }
+
+    /// Reload the active page session using its current viewport dimensions and `RenderOptions`.
+    pub fn reload(
+        &mut self,
+        net: &NetClient,
+        session: &PageSession,
+        opts: &RenderOptions,
+    ) -> Result<PageSession, String> {
+        let viewport = Rect {
+            x: 0,
+            y: 0,
+            width: session.canvas.width.max(1),
+            height: session.canvas.height.max(1),
+        };
+        let mut next = self.open_page_internal(net, &session.final_url, viewport, false)?;
+        self.rerender_scroll(&mut next, session.scroll_y, opts);
+        Ok(next)
+    }
+
+    fn open_page_internal(
+        &mut self,
+        net: &NetClient,
+        raw_url: &str,
+        viewport: Rect,
+        push_history: bool,
     ) -> Result<PageSession, String> {
         let mut current_url = strip_tracking_params(raw_url);
         let mut security_report;
@@ -367,7 +482,7 @@ impl OsmiumRuntime {
         let stylesheets_applied = css_refs.len();
 
         let mut canvas = Canvas::new(viewport.width.max(1), viewport.height.max(1));
-        let layout = render_document_with_styles(
+        let mut layout = render_document_with_styles(
             &mut canvas,
             &doc,
             &css_refs,
@@ -496,7 +611,7 @@ impl OsmiumRuntime {
                     match net.fetch(&req) {
                         Ok(r) => {
                             js_fetches_served += 1;
-                            self.store_response_cookies(&r.headers, &r.url);
+                            Self::store_response_cookies_in_jar(&mut self.jar, &r.headers, &r.url);
                             if Self::is_binary_content_type(r.header("content-type")) {
                                 let _ = v8.resolve_fetch_binary(pf.id, r.status, &r.headers, &r.body);
                             } else {
@@ -545,6 +660,50 @@ impl OsmiumRuntime {
                     }
                 }
             }
+        }
+
+        #[cfg(not(feature = "v8-jit"))]
+        {
+            let mut spark = SparkRuntime::new(&layout.title);
+            for tag in &scripts {
+                match tag {
+                    ScriptTag::Inline(src) => {
+                        if ThreatGuard::scan_script_safety(src).is_some() {
+                            scripts_blocked += 1;
+                            continue;
+                        }
+                        let _ = spark.eval(
+                            src,
+                            &mut self.jar,
+                            &page_host,
+                            resp.url.starts_with("https://"),
+                        );
+                    }
+                    ScriptTag::External(src_url) => {
+                        let resolved = resolve_url(&resp.url, src_url);
+                        if self.aegis.should_block(&resolved, &page_host) {
+                            scripts_blocked += 1;
+                        }
+                    }
+                }
+            }
+            let updated_title = spark.document_title.trim();
+            if !updated_title.is_empty() && updated_title != "Osmium" && updated_title != layout.title {
+                layout.title = updated_title.to_string();
+                self.web_api.set_title(updated_title);
+            }
+        }
+
+        if push_history {
+            if let Some(cur) = self.history_cursor {
+                if cur + 1 < self.history.len() {
+                    self.history.truncate(cur + 1);
+                }
+            }
+            if self.history.last().map(|u| u.as_str()) != Some(resp.url.as_str()) {
+                self.history.push(resp.url.clone());
+            }
+            self.history_cursor = self.history.len().checked_sub(1);
         }
 
         let clearkey_ready = ClearKeySession::new("org.w3.clearkey").is_ok();
@@ -748,7 +907,7 @@ impl OsmiumRuntime {
                     }
                     let f_host = Self::host_from_url(&resolved);
                     let f_path = Self::path_from_url(&resolved);
-                    let same_site = f_host == page_host || f_host.ends_with(&format!(".{}", page_host));
+                    let same_site = Self::is_same_site_host(&f_host, &page_host);
                     if let Some(cookie_hdr) = self.jar.header_for_request(
                         &f_host,
                         f_path,
@@ -761,7 +920,7 @@ impl OsmiumRuntime {
                     match net.fetch(&req) {
                         Ok(r) => {
                             session.js_fetches_served += 1;
-                            self.store_response_cookies(&r.headers, &r.url);
+                            Self::store_response_cookies_in_jar(&mut self.jar, &r.headers, &r.url);
                             if Self::is_binary_content_type(r.header("content-type")) {
                                 let _ = v8.resolve_fetch_binary(pf.id, r.status, &r.headers, &r.body);
                             } else {
@@ -962,5 +1121,62 @@ mod tests {
         assert!(OsmiumRuntime::now_unix_sec() > 1_700_000_000);
         assert!(OsmiumRuntime::is_same_site_host("cdn.example.org", "www.example.org"));
         assert!(!OsmiumRuntime::is_same_site_host("cdn.other.net", "www.example.org"));
+    }
+
+    #[test]
+    fn v40_runtime_history_reload_find_text_and_offline_spark_work() {
+        struct MultiPageTransport;
+        impl NetTransport for MultiPageTransport {
+            fn fetch(&self, req: &Request) -> Result<Response, String> {
+                let body = if req.url.ends_with("/two") {
+                    "<html><head><title>Two</title></head><body><p>Alpha beta alpha</p><script>document.title = 'Two Live';</script><script>load('coinhive');</script></body></html>"
+                } else if req.url.ends_with("/three") {
+                    "<html><head><title>Three</title></head><body><p>Gamma</p></body></html>"
+                } else {
+                    "<html><head><title>One</title></head><body><p>Start page</p><script>console.log('ignored');</script><style>body{color:red}</style></body></html>"
+                };
+                Ok(Response {
+                    url: req.url.clone(),
+                    status: 200,
+                    reason: "OK".into(),
+                    headers: Vec::new(),
+                    body: body.as_bytes().to_vec(),
+                    truncated: false,
+                })
+            }
+        }
+
+        let perms = Manifest::osmium_default().permission_set();
+        let net = NetClient::with_transport(perms, Box::new(MultiPageTransport));
+        let mut rt = OsmiumRuntime::new(false);
+        let vp = Rect { x: 0, y: 0, width: 640, height: 360 };
+
+        let _p1 = rt.open_page(&net, "https://example.org/one", vp).unwrap();
+        let mut p2 = rt.open_page(&net, "https://example.org/two", vp).unwrap();
+        assert_eq!(p2.title, "Two Live");
+        assert_eq!(p2.scripts_blocked, 1);
+        assert_eq!(p2.find_text("alpha"), 2);
+        assert_eq!(p2.find_text("coinhive"), 0);
+
+        assert!(rt.can_go_back());
+        assert!(!rt.can_go_forward());
+
+        let back = rt.go_back(&net, vp).unwrap().unwrap();
+        assert_eq!(back.final_url, "https://example.org/one");
+        assert_eq!(back.find_text("color"), 0);
+        assert!(rt.can_go_forward());
+
+        let fwd = rt.go_forward(&net, vp).unwrap().unwrap();
+        assert_eq!(fwd.final_url, "https://example.org/two");
+
+        p2.scroll_y = 20;
+        let reloaded = rt.reload(&net, &p2, &RenderOptions::dark()).unwrap();
+        assert_eq!(reloaded.final_url, "https://example.org/two");
+        assert_eq!(rt.history.len(), 2);
+
+        let _ = rt.go_back(&net, vp).unwrap().unwrap();
+        let _p3 = rt.open_page(&net, "https://example.org/three", vp).unwrap();
+        assert_eq!(rt.current_history_url(), Some("https://example.org/three"));
+        assert!(!rt.can_go_forward());
     }
 }

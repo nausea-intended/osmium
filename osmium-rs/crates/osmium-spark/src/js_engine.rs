@@ -1175,6 +1175,38 @@ impl BytecodeVm {
                                 .unwrap_or(0);
                             JsValue::String(s.repeat(count))
                         }
+                        (JsValue::String(s), "padStart") => {
+                            let target_len = args.first().and_then(|v| v.as_number()).unwrap_or(0.0).max(0.0) as usize;
+                            let pad_str = args.get(1).map(|v| v.to_js_string()).unwrap_or_else(|| " ".to_string());
+                            let char_count = s.chars().count();
+                            if char_count >= target_len || pad_str.is_empty() {
+                                JsValue::String(s)
+                            } else {
+                                let missing = target_len - char_count;
+                                let mut padding = String::new();
+                                while padding.chars().count() < missing {
+                                    padding.push_str(&pad_str);
+                                }
+                                let padded_chars: String = padding.chars().take(missing).collect();
+                                JsValue::String(format!("{}{}", padded_chars, s))
+                            }
+                        }
+                        (JsValue::String(s), "padEnd") => {
+                            let target_len = args.first().and_then(|v| v.as_number()).unwrap_or(0.0).max(0.0) as usize;
+                            let pad_str = args.get(1).map(|v| v.to_js_string()).unwrap_or_else(|| " ".to_string());
+                            let char_count = s.chars().count();
+                            if char_count >= target_len || pad_str.is_empty() {
+                                JsValue::String(s)
+                            } else {
+                                let missing = target_len - char_count;
+                                let mut padding = String::new();
+                                while padding.chars().count() < missing {
+                                    padding.push_str(&pad_str);
+                                }
+                                let padded_chars: String = padding.chars().take(missing).collect();
+                                JsValue::String(format!("{}{}", s, padded_chars))
+                            }
+                        }
                         (JsValue::String(s), "charAt") => {
                             let idx = args.first().and_then(|v| v.as_number()).unwrap_or(0.0);
                             let out = if idx < 0.0 {
@@ -1214,46 +1246,7 @@ impl BytecodeVm {
                                 JsValue::Undefined
                             }
                         }
-                        (JsValue::String(s), "padStart") => {
-                            let target_len = args
-                                .first()
-                                .and_then(|v| v.as_number())
-                                .map(|n| n.max(0.0).min(4096.0) as usize)
-                                .unwrap_or(0);
-                            let pad_str = args
-                                .get(1)
-                                .map(|v| v.to_js_string())
-                                .filter(|p| !p.is_empty())
-                                .unwrap_or_else(|| " ".to_string());
-                            let cur_len = s.chars().count();
-                            if cur_len >= target_len {
-                                JsValue::String(s)
-                            } else {
-                                let needed = target_len - cur_len;
-                                let prefix: String = pad_str.chars().cycle().take(needed).collect();
-                                JsValue::String(format!("{}{}", prefix, s))
-                            }
-                        }
-                        (JsValue::String(s), "padEnd") => {
-                            let target_len = args
-                                .first()
-                                .and_then(|v| v.as_number())
-                                .map(|n| n.max(0.0).min(4096.0) as usize)
-                                .unwrap_or(0);
-                            let pad_str = args
-                                .get(1)
-                                .map(|v| v.to_js_string())
-                                .filter(|p| !p.is_empty())
-                                .unwrap_or_else(|| " ".to_string());
-                            let cur_len = s.chars().count();
-                            if cur_len >= target_len {
-                                JsValue::String(s)
-                            } else {
-                                let needed = target_len - cur_len;
-                                let suffix: String = pad_str.chars().cycle().take(needed).collect();
-                                JsValue::String(format!("{}{}", s, suffix))
-                            }
-                        }
+
                         (JsValue::String(s), "split") => {
                             let sep = args.first().map(|v| v.to_js_string()).unwrap_or_default();
                             let parts = if sep.is_empty() {
@@ -1655,6 +1648,18 @@ impl BytecodeVm {
                                 }
                             }
                         }
+                        "JSON.stringify" => args
+                            .first()
+                            .map(js_value_to_json)
+                            .map(JsValue::String)
+                            .unwrap_or(JsValue::Undefined),
+                        "JSON.parse" => {
+                            let src = args
+                                .first()
+                                .ok_or_else(|| JsError::Runtime("JSON.parse requires a string argument".into()))?
+                                .to_js_string();
+                            parse_json_value(&src)?
+                        }
                         _ => JsValue::Undefined,
                     };
                     self.stack.push(res);
@@ -1744,6 +1749,243 @@ impl BytecodeVm {
     }
 }
 
+fn push_json_escaped(out: &mut String, s: &str) {
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0C}' => out.push_str("\\f"),
+            c if (c as u32) < 0x20 => {
+                out.push_str(&format!("\\u{:04x}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+fn js_value_to_json(val: &JsValue) -> String {
+    let mut out = String::new();
+    match val {
+        JsValue::Null | JsValue::Undefined | JsValue::Function(_) => out.push_str("null"),
+        JsValue::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        JsValue::Number(n) => {
+            if n.is_finite() {
+                out.push_str(&val.to_js_string());
+            } else {
+                out.push_str("null");
+            }
+        }
+        JsValue::String(s) => push_json_escaped(&mut out, s),
+        JsValue::Array(items) => {
+            out.push('[');
+            for (idx, item) in items.iter().enumerate() {
+                if idx > 0 {
+                    out.push(',');
+                }
+                out.push_str(&js_value_to_json(item));
+            }
+            out.push(']');
+        }
+        JsValue::Object(map) => {
+            out.push('{');
+            let mut first = true;
+            for (k, v) in map {
+                if matches!(v, JsValue::Undefined | JsValue::Function(_)) {
+                    continue;
+                }
+                if !first {
+                    out.push(',');
+                }
+                first = false;
+                push_json_escaped(&mut out, k);
+                out.push(':');
+                out.push_str(&js_value_to_json(v));
+            }
+            out.push('}');
+        }
+    }
+    out
+}
+
+struct JsonValueParser<'a> {
+    src: &'a str,
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> JsonValueParser<'a> {
+    fn skip_ws(&mut self) {
+        while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_whitespace() {
+            self.pos += 1;
+        }
+    }
+
+    fn parse_string(&mut self) -> Result<String, JsError> {
+        if self.bytes.get(self.pos) != Some(&b'"') {
+            return Err(JsError::Runtime("Expected '\"' in JSON".into()));
+        }
+        self.pos += 1;
+        let mut out = String::new();
+        while self.pos < self.bytes.len() {
+            let b = self.bytes[self.pos];
+            if b == b'"' {
+                self.pos += 1;
+                return Ok(out);
+            }
+            if b == b'\\' {
+                self.pos += 1;
+                let Some(&esc) = self.bytes.get(self.pos) else {
+                    return Err(JsError::Runtime("Unterminated escape in JSON".into()));
+                };
+                self.pos += 1;
+                match esc {
+                    b'"' => out.push('"'),
+                    b'\\' => out.push('\\'),
+                    b'/' => out.push('/'),
+                    b'b' => out.push('\u{08}'),
+                    b'f' => out.push('\u{0C}'),
+                    b'n' => out.push('\n'),
+                    b'r' => out.push('\r'),
+                    b't' => out.push('\t'),
+                    other => out.push(other as char),
+                }
+            } else {
+                let ch = self.src[self.pos..]
+                    .chars()
+                    .next()
+                    .ok_or_else(|| JsError::Runtime("Invalid UTF-8 in JSON".into()))?;
+                out.push(ch);
+                self.pos += ch.len_utf8();
+            }
+        }
+        Err(JsError::Runtime("Unterminated JSON string".into()))
+    }
+
+    fn parse_value(&mut self) -> Result<JsValue, JsError> {
+        self.skip_ws();
+        let Some(&b) = self.bytes.get(self.pos) else {
+            return Err(JsError::Runtime("Unexpected end of JSON".into()));
+        };
+        match b {
+            b'"' => self.parse_string().map(JsValue::String),
+            b'{' => {
+                self.pos += 1;
+                self.skip_ws();
+                let mut map = BTreeMap::new();
+                if self.bytes.get(self.pos) == Some(&b'}') {
+                    self.pos += 1;
+                    return Ok(JsValue::Object(map));
+                }
+                loop {
+                    self.skip_ws();
+                    let k = self.parse_string()?;
+                    self.skip_ws();
+                    if self.bytes.get(self.pos) != Some(&b':') {
+                        return Err(JsError::Runtime("Expected ':' in JSON object".into()));
+                    }
+                    self.pos += 1;
+                    let v = self.parse_value()?;
+                    map.insert(k, v);
+                    self.skip_ws();
+                    match self.bytes.get(self.pos) {
+                        Some(&b',') => self.pos += 1,
+                        Some(&b'}') => {
+                            self.pos += 1;
+                            break;
+                        }
+                        _ => return Err(JsError::Runtime("Expected ',' or '}' in JSON object".into())),
+                    }
+                }
+                Ok(JsValue::Object(map))
+            }
+            b'[' => {
+                self.pos += 1;
+                self.skip_ws();
+                let mut items = Vec::new();
+                if self.bytes.get(self.pos) == Some(&b']') {
+                    self.pos += 1;
+                    return Ok(JsValue::Array(items));
+                }
+                loop {
+                    let v = self.parse_value()?;
+                    items.push(v);
+                    self.skip_ws();
+                    match self.bytes.get(self.pos) {
+                        Some(&b',') => self.pos += 1,
+                        Some(&b']') => {
+                            self.pos += 1;
+                            break;
+                        }
+                        _ => return Err(JsError::Runtime("Expected ',' or ']' in JSON array".into())),
+                    }
+                }
+                Ok(JsValue::Array(items))
+            }
+            b't' if self.bytes[self.pos..].starts_with(b"true") => {
+                self.pos += 4;
+                Ok(JsValue::Bool(true))
+            }
+            b'f' if self.bytes[self.pos..].starts_with(b"false") => {
+                self.pos += 5;
+                Ok(JsValue::Bool(false))
+            }
+            b'n' if self.bytes[self.pos..].starts_with(b"null") => {
+                self.pos += 4;
+                Ok(JsValue::Null)
+            }
+            b'-' | b'0'..=b'9' => {
+                let start = self.pos;
+                if self.bytes[self.pos] == b'-' {
+                    self.pos += 1;
+                }
+                while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_digit() {
+                    self.pos += 1;
+                }
+                if self.bytes.get(self.pos) == Some(&b'.') {
+                    self.pos += 1;
+                    while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_digit() {
+                        self.pos += 1;
+                    }
+                }
+                if matches!(self.bytes.get(self.pos), Some(&b'e' | &b'E')) {
+                    self.pos += 1;
+                    if matches!(self.bytes.get(self.pos), Some(&b'+' | &b'-')) {
+                        self.pos += 1;
+                    }
+                    while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_digit() {
+                        self.pos += 1;
+                    }
+                }
+                let n = self.src[start..self.pos]
+                    .parse::<f64>()
+                    .map_err(|_| JsError::Runtime("Invalid number in JSON".into()))?;
+                Ok(JsValue::Number(n))
+            }
+            _ => Err(JsError::Runtime("Unexpected token in JSON".into())),
+        }
+    }
+}
+
+fn parse_json_value(src: &str) -> Result<JsValue, JsError> {
+    let mut parser = JsonValueParser {
+        src,
+        bytes: src.as_bytes(),
+        pos: 0,
+    };
+    let val = parser.parse_value()?;
+    parser.skip_ws();
+    if parser.pos != parser.bytes.len() {
+        return Err(JsError::Runtime("Unexpected trailing data in JSON".into()));
+    }
+    Ok(val)
+}
+
 /// Host adapter boundary for plugging an external ES2024+ optimizing JIT (e.g. V8 / SpiderMonkey).
 pub trait JsEngineBackend {
     fn engine_name(&self) -> &'static str;
@@ -1808,6 +2050,8 @@ enum Tok {
     PlusEq,
     MinusEq,
     StarEq,
+    SlashEq,
+    PercentEq,
     PlusPlus,
     MinusMinus,
     BitAnd,
@@ -2039,6 +2283,10 @@ fn tokenize_js(src: &str) -> Result<Vec<Tok>, JsError> {
             i += 2; Some(Tok::MinusEq)
         } else if rem.starts_with("*=") {
             i += 2; Some(Tok::StarEq)
+        } else if rem.starts_with("/=") {
+            i += 2; Some(Tok::SlashEq)
+        } else if rem.starts_with("%=") {
+            i += 2; Some(Tok::PercentEq)
         } else if rem.starts_with("++") {
             i += 2; Some(Tok::PlusPlus)
         } else if rem.starts_with("--") {
@@ -2532,20 +2780,31 @@ impl Compiler {
                 if let Some(Tok::Ident(name)) = self.peek().cloned() {
                     if matches!(
                         self.toks.get(self.pos + 1),
-                        Some(Tok::Eq | Tok::PlusEq | Tok::MinusEq | Tok::StarEq | Tok::PlusPlus | Tok::MinusMinus)
+                        Some(
+                            Tok::Eq
+                                | Tok::PlusEq
+                                | Tok::MinusEq
+                                | Tok::StarEq
+                                | Tok::SlashEq
+                                | Tok::PercentEq
+                                | Tok::PlusPlus
+                                | Tok::MinusMinus
+                        )
                     ) {
                         self.pos += 1;
                         let slot = Self::alloc_local(locals, &name);
                         let op = self.next().unwrap();
                         match op {
                             Tok::Eq => self.compile_expr(locals)?,
-                            Tok::PlusEq | Tok::MinusEq | Tok::StarEq => {
+                            Tok::PlusEq | Tok::MinusEq | Tok::StarEq | Tok::SlashEq | Tok::PercentEq => {
                                 self.chunk.emit(OpCode::LoadLocal(slot));
                                 self.compile_expr(locals)?;
                                 self.chunk.emit(match op {
                                     Tok::PlusEq => OpCode::Add,
                                     Tok::MinusEq => OpCode::Sub,
-                                    _ => OpCode::Mul,
+                                    Tok::StarEq => OpCode::Mul,
+                                    Tok::SlashEq => OpCode::Div,
+                                    _ => OpCode::Mod,
                                 });
                             }
                             Tok::PlusPlus | Tok::MinusMinus => {
@@ -2819,7 +3078,8 @@ impl Compiler {
                 || ns == "Array"
                 || ns == "Math"
                 || ns == "Number"
-                || ns == "String")
+                || ns == "String"
+                || ns == "JSON")
                 && self.toks.get(self.pos + 1) == Some(&Tok::Dot)
             {
                 if let Some(Tok::Ident(member)) = self.toks.get(self.pos + 2).cloned() {
@@ -2835,6 +3095,19 @@ impl Compiler {
                         }
                         self.expect(&Tok::RParen, "Expected ')'")?;
                         self.chunk.emit(OpCode::CallBuiltin(format!("{}.{}", ns, member), argc));
+                        return self.compile_postfix_chain(locals);
+                    }
+                    let const_val = match (ns.as_str(), member.as_str()) {
+                        ("Math", "PI") => Some(std::f64::consts::PI),
+                        ("Math", "E") => Some(std::f64::consts::E),
+                        ("Number", "MAX_SAFE_INTEGER") => Some(9_007_199_254_740_991.0),
+                        ("Number", "MIN_SAFE_INTEGER") => Some(-9_007_199_254_740_991.0),
+                        _ => None,
+                    };
+                    if let Some(num) = const_val {
+                        self.pos += 3;
+                        let idx = self.chunk.add_const(JsValue::Number(num));
+                        self.chunk.emit(OpCode::PushConst(idx));
                         return self.compile_postfix_chain(locals);
                     }
                 }
@@ -3506,4 +3779,36 @@ mod tests {
         let mut vm = BytecodeVm::new(0);
         assert_eq!(vm.execute(&chunk).unwrap(), JsValue::Number(-6.0));
     }
+
+    #[test]
+    fn v40_json_stringify_parse_math_constants_and_compound_div_mod_work() {
+        let chunk = compile_script(
+            r#"
+            let x = 20;
+            x /= 4;
+            x %= 3;
+            let raw = JSON.stringify({ engine: "Osmium", items: [x, true, null] });
+            let parsed = JSON.parse(raw);
+            let piOk = Math.floor(Math.PI * 100) === 314 && Number.MAX_SAFE_INTEGER > 9007199254740990;
+            parsed.engine + ":" + parsed.items.join(",") + "|" + piOk;
+            "#,
+        )
+        .unwrap();
+        let mut vm = BytecodeVm::new(0);
+        assert_eq!(
+            vm.execute(&chunk).unwrap(),
+            JsValue::String("Osmium:2,true,null|true".into())
+        );
+    }
+
+    #[test]
+    fn v41_string_pad_start_end_work() {
+        let chunk = compile_script(r#""7".padStart(3, "0") + "|" + "x".padEnd(4, "-")"#).unwrap();
+        let mut vm = BytecodeVm::new(0);
+        assert_eq!(
+            vm.execute(&chunk).unwrap(),
+            JsValue::String("007|x---".into())
+        );
+    }
 }
+
